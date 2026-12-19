@@ -630,8 +630,8 @@ export default function App() {
     (route.page === 'flashcards' && (route.mode === 'study' || route.mode === 'manual-edit')) ||
     (route.page === 'quiz' && route.mode === 'play');
 
-  const handleRefreshVerification = async () => {
-    if (!auth.currentUser) return;
+  const handleRefreshVerification = async (): Promise<boolean> => {
+    if (!auth.currentUser) return false;
     await auth.currentUser.reload();
     const refreshed = auth.currentUser;
     if (refreshed.emailVerified) {
@@ -647,7 +647,9 @@ export default function App() {
       } catch (err) {
         console.error(err);
       }
+      return true;
     }
+    return false;
   };
 
   const renderContent = () => {

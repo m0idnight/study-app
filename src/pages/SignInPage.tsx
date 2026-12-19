@@ -12,7 +12,7 @@ import {
 interface SignInPageProps {
   onGoogleSignIn: () => Promise<boolean>;
   unverifiedUser?: User | null;
-  onRefreshVerification?: () => Promise<void>;
+  onRefreshVerification?: () => Promise<boolean | void>;
   onSignOut?: () => Promise<void>;
 }
 
@@ -23,11 +23,11 @@ function friendlyAuthError(err: unknown, flow: 'email' | 'google' = 'email'): st
     case 'auth/invalid-credential':
     case 'auth/wrong-password':
     case 'auth/user-not-found':
-      return 'Incorrect email or password. Please double-check and try again.';
+      return 'Incorrect email or password. If you originally signed up with Google, tap Forgot password? to set a password for this email, or create a new account.';
     case 'auth/invalid-email':
       return 'Please enter a valid email address.';
     case 'auth/email-already-in-use':
-      return 'An account with this email already exists. Try signing in instead.';
+      return 'An account with this email already exists. Switch to Sign in (or tap Forgot password? if you previously used Google).';
     case 'auth/weak-password':
       return 'Please choose a password with at least 6 characters.';
     case 'auth/too-many-requests':
@@ -43,9 +43,9 @@ function friendlyAuthError(err: unknown, flow: 'email' | 'google' = 'email'): st
     case 'auth/operation-not-allowed':
       return flow === 'google'
         ? 'Google sign-in is not turned on yet in Firebase Console → Authentication → Sign-in method.'
-        : 'Email & password sign-in is not turned on yet in Firebase Authentication. You can enable it in the Firebase Console or use Continue with Google below.';
+        : 'Email & password sign-in is still disabled in Firebase. Make sure you toggled Email/Password ON and clicked Save in Firebase Console → Authentication → Sign-in method.';
     case 'auth/internal-error':
-      return 'Google sign-in hit a temporary error. Please refresh the page and try again.';
+      return 'Sign-in hit a temporary error. Please refresh the page and try again.';
     default:
       return code
         ? `Sign-in could not complete (${code}). Please try again.`
@@ -86,19 +86,28 @@ export function SignInPage({
 
     setBusy('email');
     try {
-      // Check email format, disposable/test blocklist, and real DNS MX records
-      const valRes = await fetch('/api/auth/validate-email', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: trimmedEmail }),
-      });
-      if (valRes.status >= 400 && valRes.status < 500) {
-        const valData = await valRes.json().catch(() => ({}));
-        setError(valData.error || 'Please enter a real, existing email address.');
-        return;
-      }
-
+      // Only run disposable/MX domain validation on sign-up (never block existing sign-ins or cold-start servers)
       if (authMode === 'sign-up') {
+        const controller = new AbortController();
+        const timeoutId = window.setTimeout(() => controller.abort(), 5000);
+        try {
+          const valRes = await fetch('/api/auth/validate-email', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email: trimmedEmail }),
+            signal: controller.signal,
+          });
+          if (valRes.status >= 400 && valRes.status < 500) {
+            const valData = await valRes.json().catch(() => ({}));
+            setError(valData.error || 'Please enter a real, existing email address.');
+            return;
+          }
+        } catch {
+          // If server validation times out or wakes from sleep, fall through to Firebase Auth directly
+        } finally {
+          window.clearTimeout(timeoutId);
+        }
+
         await signUpWithEmail(name, trimmedEmail, password);
         setInfo('Account created! Please check your email inbox and click the verification link to unlock Shelly.');
       } else {
@@ -234,7 +243,12 @@ export function SignInPage({
                     setBusy('verify');
                     setError(null);
                     try {
-                      await onRefreshVerification?.();
+                      const ok = await onRefreshVerification?.();
+                      if (ok === false) {
+                        setError("We haven't detected your verification yet. Open the link in your email inbox (or spam folder), then tap again.");
+                      }
+                    } catch {
+                      setError('Could not check verification right now. Please try again.');
                     } finally {
                       setBusy(null);
                     }
@@ -348,8 +362,12 @@ export function SignInPage({
                   <input
                     id="shelly-auth-email"
                     type="email"
+                    inputMode="email"
                     required
                     autoComplete="email"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="Enter your email"
@@ -383,6 +401,9 @@ export function SignInPage({
                       required
                       minLength={authMode === 'sign-up' ? 6 : undefined}
                       autoComplete={authMode === 'sign-in' ? 'current-password' : 'new-password'}
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder={authMode === 'sign-up' ? 'At least 6 characters' : 'Enter your password'}
