@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Shelly">
+  <rect width="512" height="512" rx="112" fill="#fceaf0"/>
+  <rect x="28" y="28" width="456" height="456" rx="92" fill="#fff9fa" stroke="#f0dce4" stroke-width="6"/>
+  <g transform="translate(256, 272)">
+    <path d="M-138 36 C-150 -86, -80 -142, 0 -148 C80 -142, 150 -86, 138 36 C96 102, -96 102, -138 36 Z" fill="#f7c8d9" stroke="#e7a1b9" stroke-width="10" stroke-linejoin="round"/>
+    <path d="M0 90 L-96 -52 M0 90 L-54 -116 M0 90 L0 -132 M0 90 L54 -116 M0 90 L96 -52" stroke="#fff3f6" stroke-width="9" stroke-linecap="round" fill="none"/>
+    <ellipse cx="-38" cy="14" rx="10" ry="12" fill="#a65f7b"/>
+    <ellipse cx="38" cy="14" rx="10" ry="12" fill="#a65f7b"/>
+    <ellipse cx="-66" cy="36" rx="20" ry="11" fill="#e7a1b9" opacity="0.55"/>
+    <ellipse cx="66" cy="36" rx="20" ry="11" fill="#e7a1b9" opacity="0.55"/>
+    <path d="M-18 42 Q0 58 18 42" stroke="#a65f7b" stroke-width="8" stroke-linecap="round" fill="none"/>
+    <g transform="translate(0, -148)">
+      <path d="M0 0 C-36 -38, -68 -18, -56 12 C-46 32, -18 22, 0 4 C18 22, 46 32, 56 12 C68 -18, 36 -38, 0 0 Z" fill="#e7a1b9" stroke="#a65f7b" stroke-width="6" stroke-linejoin="round"/>
+      <circle cx="0" cy="4" r="13" fill="#fff3f6" stroke="#a65f7b" stroke-width="6"/>
+    </g>
+  </g>
+</svg>

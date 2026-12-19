@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: shelly-study-companion
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/config
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: SHELLY_MAX_FILE_MB
+        value: "128"
+      - key: SHELLY_MAX_FILES
+        value: "10"
+      - key: SHELLY_MAX_COMBINED_MB
+        value: "200"

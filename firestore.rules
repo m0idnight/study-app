@@ -1,0 +1,306 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function parentSetExists(userId, setId) {
+      return exists(/databases/$(database)/documents/users/$(userId)/studySets/$(setId));
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['ownerId', 'displayName', 'email', 'dailyGoal', 'soundEnabled', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'displayName', 'email', 'dailyGoal', 'soundEnabled', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.displayName is string && data.displayName.size() <= 100
+        && data.email is string && data.email.size() <= 160
+        && data.dailyGoal is int && data.dailyGoal >= 1 && data.dailyGoal <= 50
+        && data.soundEnabled is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStudySet(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'title', 'description', 'pastedNotes',
+          'summaryMarkdown', 'summaryLength', 'summaryFormat', 'summaryFocus',
+          'flashcardNote', 'quizNote', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'title', 'description', 'pastedNotes',
+          'summaryMarkdown', 'summaryLength', 'summaryFormat', 'summaryFocus',
+          'flashcardNote', 'quizNote', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.description is string && data.description.size() <= 220
+        && data.pastedNotes is string && data.pastedNotes.size() <= 120000
+        && data.summaryMarkdown is string && data.summaryMarkdown.size() <= 120000
+        && data.summaryLength in ['none', 'quick', 'balanced', 'detailed']
+        && data.summaryFormat in ['none', 'organized', 'key_points', 'exam_revision', 'table']
+        && data.summaryFocus is string && data.summaryFocus.size() <= 800
+        && data.flashcardNote is string && data.flashcardNote.size() <= 600
+        && data.quizNote is string && data.quizNote.size() <= 600
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMaterial(data, userId, setId) {
+      return data.keys().hasAll([
+          'ownerId', 'studySetId', 'originalName', 'extension', 'mimeType',
+          'fileSize', 'sha256', 'sourceText', 'pageCount', 'usedOcr', 'warnings', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'studySetId', 'originalName', 'extension', 'mimeType',
+          'fileSize', 'sha256', 'sourceText', 'pageCount', 'usedOcr', 'warnings', 'createdAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.studySetId is string && data.studySetId == setId
+        && data.originalName is string && data.originalName.size() >= 1 && data.originalName.size() <= 180
+        && data.extension is string && data.extension.size() >= 1 && data.extension.size() <= 12
+        && data.mimeType is string && data.mimeType.size() <= 120
+        && data.fileSize is int && data.fileSize >= 0 && data.fileSize <= 250000000
+        && data.sha256 is string && data.sha256.size() >= 1 && data.sha256.size() <= 128
+        && data.sourceText is string && data.sourceText.size() <= 250000
+        && data.pageCount is int && data.pageCount >= 0 && data.pageCount <= 5000
+        && data.usedOcr is bool
+        && data.warnings is list && data.warnings.size() <= 10
+        && (data.warnings.size() == 0 || data.warnings[0] is string)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidFlashcard(data, userId, setId) {
+      return data.keys().hasAll([
+          'ownerId', 'studySetId', 'front', 'back', 'source', 'known', 'reviewed', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'studySetId', 'front', 'back', 'source', 'known', 'reviewed', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.studySetId is string && data.studySetId == setId
+        && data.front is string && data.front.size() >= 1 && data.front.size() <= 2000
+        && data.back is string && data.back.size() >= 1 && data.back.size() <= 4000
+        && data.source in ['ai', 'manual']
+        && data.known is bool
+        && data.reviewed is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDraft(data, userId, setId) {
+      return data.keys().hasAll(['ownerId', 'studySetId', 'batchSize', 'currentIndex', 'cards', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'studySetId', 'batchSize', 'currentIndex', 'cards', 'updatedAt'])
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.studySetId is string && data.studySetId == setId
+        && data.batchSize is int && data.batchSize >= 1 && data.batchSize <= 100
+        && data.currentIndex is int && data.currentIndex >= 0 && data.currentIndex < 100
+        && data.cards is list && data.cards.size() <= 100
+        && (data.cards.size() == 0 || data.cards[0] is map)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidQuestion(data, userId, setId) {
+      return data.keys().hasAll([
+          'ownerId', 'studySetId', 'question', 'type', 'options', 'correctIndex',
+          'explanation', 'missed', 'timesCorrect', 'timesMissed', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'studySetId', 'question', 'type', 'options', 'correctIndex',
+          'explanation', 'missed', 'timesCorrect', 'timesMissed', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.studySetId is string && data.studySetId == setId
+        && data.question is string && data.question.size() >= 1 && data.question.size() <= 2000
+        && data.type in ['true_false', 'multiple_choice']
+        && data.options is list && data.options.size() >= 2 && data.options.size() <= 4
+        && data.options[0] is string
+        && data.correctIndex is int && data.correctIndex >= 0 && data.correctIndex <= 3
+        && data.explanation is string && data.explanation.size() >= 1 && data.explanation.size() <= 2000
+        && data.missed is bool
+        && data.timesCorrect is int && data.timesCorrect >= 0
+        && data.timesMissed is int && data.timesMissed >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidQuizAttempt(data, userId, setId) {
+      return data.keys().hasAll(['ownerId', 'studySetId', 'quizType', 'score', 'total', 'percent', 'answers', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'studySetId', 'quizType', 'score', 'total', 'percent', 'answers', 'createdAt'])
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.studySetId is string && data.studySetId == setId
+        && data.quizType in ['multiple_choice', 'true_false', 'mixed']
+        && data.score is int && data.score >= 0 && data.score <= 100
+        && data.total is int && data.total >= 1 && data.total <= 100
+        && data.percent is int && data.percent >= 0 && data.percent <= 100
+        && data.answers is list && data.answers.size() >= 1 && data.answers.size() <= 100
+        && data.answers[0] is map
+        && data.createdAt is timestamp;
+    }
+
+    function isValidStudyLog(data, userId) {
+      return data.keys().hasAll(['ownerId', 'studySetId', 'studySetTitle', 'type', 'label', 'points', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'studySetId', 'studySetTitle', 'type', 'label', 'points', 'createdAt'])
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.studySetId is string && data.studySetId.size() <= 128
+        && data.studySetTitle is string && data.studySetTitle.size() <= 120
+        && data.type in ['flashcard', 'quiz', 'summary', 'upload']
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 200
+        && data.points is int && data.points >= 0 && data.points <= 500
+        && data.createdAt is timestamp;
+    }
+
+    // 1. User Profile (PII isolated strictly to owner)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId) && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'dailyGoal', 'soundEnabled', 'updatedAt']);
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      // 2. Study Sets
+      match /studySets/{setId} {
+        allow get: if isValidId(userId) && isValidId(setId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(setId) && isOwner(userId)
+          && isValidStudySet(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(setId) && isOwner(userId)
+          && isValidStudySet(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'description', 'pastedNotes',
+            'summaryMarkdown', 'summaryLength', 'summaryFormat', 'summaryFocus',
+            'flashcardNote', 'quizNote', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(setId) && isOwner(userId);
+
+        // 3. Study Materials
+        match /materials/{materialId} {
+          allow get: if isValidId(userId) && isValidId(setId) && isValidId(materialId) && isOwner(userId);
+          allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+          allow create: if isValidId(userId) && isValidId(setId) && isValidId(materialId) && isOwner(userId)
+            && isValidMaterial(incoming(), userId, setId)
+            && incoming().createdAt == request.time
+            && parentSetExists(userId, setId);
+          allow update: if false;
+          allow delete: if isValidId(userId) && isValidId(setId) && isValidId(materialId) && isOwner(userId);
+        }
+
+        // 4. Flashcards
+        match /flashcards/{cardId} {
+          allow get: if isValidId(userId) && isValidId(setId) && isValidId(cardId) && isOwner(userId);
+          allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+          allow create: if isValidId(userId) && isValidId(setId) && isValidId(cardId) && isOwner(userId)
+            && isValidFlashcard(incoming(), userId, setId)
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && parentSetExists(userId, setId);
+          allow update: if isValidId(userId) && isValidId(setId) && isValidId(cardId) && isOwner(userId)
+            && isValidFlashcard(incoming(), userId, setId)
+            && incoming().ownerId == existing().ownerId
+            && incoming().studySetId == existing().studySetId
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['front', 'back', 'known', 'reviewed', 'updatedAt']);
+          allow delete: if isValidId(userId) && isValidId(setId) && isValidId(cardId) && isOwner(userId);
+        }
+
+        // 5. Manual Flashcard Drafts
+        match /drafts/{draftId} {
+          allow get: if isValidId(userId) && isValidId(setId) && isValidId(draftId) && isOwner(userId);
+          allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+          allow create: if isValidId(userId) && isValidId(setId) && isValidId(draftId) && isOwner(userId)
+            && isValidDraft(incoming(), userId, setId)
+            && incoming().updatedAt == request.time
+            && parentSetExists(userId, setId);
+          allow update: if isValidId(userId) && isValidId(setId) && isValidId(draftId) && isOwner(userId)
+            && isValidDraft(incoming(), userId, setId)
+            && incoming().ownerId == existing().ownerId
+            && incoming().studySetId == existing().studySetId
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['batchSize', 'currentIndex', 'cards', 'updatedAt']);
+          allow delete: if isValidId(userId) && isValidId(setId) && isValidId(draftId) && isOwner(userId);
+        }
+
+        // 6. Quiz Questions
+        match /questions/{questionId} {
+          allow get: if isValidId(userId) && isValidId(setId) && isValidId(questionId) && isOwner(userId);
+          allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+          allow create: if isValidId(userId) && isValidId(setId) && isValidId(questionId) && isOwner(userId)
+            && isValidQuestion(incoming(), userId, setId)
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && parentSetExists(userId, setId);
+          allow update: if isValidId(userId) && isValidId(setId) && isValidId(questionId) && isOwner(userId)
+            && isValidQuestion(incoming(), userId, setId)
+            && incoming().ownerId == existing().ownerId
+            && incoming().studySetId == existing().studySetId
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['missed', 'timesCorrect', 'timesMissed', 'updatedAt']);
+          allow delete: if isValidId(userId) && isValidId(setId) && isValidId(questionId) && isOwner(userId);
+        }
+
+        // 7. Quiz Attempts (immutable after creation)
+        match /quizAttempts/{attemptId} {
+          allow get: if isValidId(userId) && isValidId(setId) && isValidId(attemptId) && isOwner(userId);
+          allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+          allow create: if isValidId(userId) && isValidId(setId) && isValidId(attemptId) && isOwner(userId)
+            && isValidQuizAttempt(incoming(), userId, setId)
+            && incoming().createdAt == request.time
+            && parentSetExists(userId, setId);
+          allow update: if false;
+          allow delete: if isValidId(userId) && isValidId(setId) && isValidId(attemptId) && isOwner(userId);
+        }
+      }
+
+      // 8. Study Logs (immutable after creation)
+      match /studyLogs/{logId} {
+        allow get: if isValidId(userId) && isValidId(logId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(logId) && isOwner(userId)
+          && isValidStudyLog(incoming(), userId)
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(logId) && isOwner(userId);
+      }
+    }
+  }
+}

@@ -1,0 +1,214 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user settings and study preferences isolated under the owning user ID.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "maxLength": 100 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "dailyGoal": { "type": "integer" },
+        "soundEnabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "displayName", "email", "dailyGoal", "soundEnabled", "createdAt", "updatedAt"]
+    },
+    "StudySet": {
+      "title": "StudySet",
+      "description": "A user-owned collection of study materials, generated notes, flashcards, and quizzes.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 220 },
+        "pastedNotes": { "type": "string", "maxLength": 120000 },
+        "summaryMarkdown": { "type": "string", "maxLength": 120000 },
+        "summaryLength": { "type": "string", "enum": ["none", "quick", "balanced", "detailed"] },
+        "summaryFormat": { "type": "string", "enum": ["none", "organized", "key_points", "exam_revision", "table"] },
+        "summaryFocus": { "type": "string", "maxLength": 800 },
+        "flashcardNote": { "type": "string", "maxLength": 600 },
+        "quizNote": { "type": "string", "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "description",
+        "pastedNotes",
+        "summaryMarkdown",
+        "summaryLength",
+        "summaryFormat",
+        "summaryFocus",
+        "flashcardNote",
+        "quizNote",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StudyMaterial": {
+      "title": "StudyMaterial",
+      "description": "Extracted text and metadata from an uploaded study document or image.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studySetId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "originalName": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "extension": { "type": "string", "minLength": 1, "maxLength": 12 },
+        "mimeType": { "type": "string", "maxLength": 120 },
+        "fileSize": { "type": "integer" },
+        "sha256": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "sourceText": { "type": "string", "maxLength": 250000 },
+        "pageCount": { "type": "integer" },
+        "usedOcr": { "type": "boolean" },
+        "warnings": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "studySetId",
+        "originalName",
+        "extension",
+        "mimeType",
+        "fileSize",
+        "sha256",
+        "sourceText",
+        "pageCount",
+        "usedOcr",
+        "warnings",
+        "createdAt"
+      ]
+    },
+    "Flashcard": {
+      "title": "Flashcard",
+      "description": "An AI-generated or manually authored flashcard with study mastery flags.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studySetId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "front": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "back": { "type": "string", "minLength": 1, "maxLength": 4000 },
+        "source": { "type": "string", "enum": ["ai", "manual"] },
+        "known": { "type": "boolean" },
+        "reviewed": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "studySetId", "front", "back", "source", "known", "reviewed", "createdAt", "updatedAt"]
+    },
+    "FlashcardDraft": {
+      "title": "FlashcardDraft",
+      "description": "Saved in-progress manual flashcard batch draft.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studySetId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "batchSize": { "type": "integer" },
+        "currentIndex": { "type": "integer" },
+        "cards": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "studySetId", "batchSize", "currentIndex", "cards", "updatedAt"]
+    },
+    "QuizQuestion": {
+      "title": "QuizQuestion",
+      "description": "A generated quiz question with answer options, explanation, and missed tracking.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studySetId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "question": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "type": { "type": "string", "enum": ["true_false", "multiple_choice"] },
+        "options": { "type": "array" },
+        "correctIndex": { "type": "integer" },
+        "explanation": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "missed": { "type": "boolean" },
+        "timesCorrect": { "type": "integer" },
+        "timesMissed": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "studySetId",
+        "question",
+        "type",
+        "options",
+        "correctIndex",
+        "explanation",
+        "missed",
+        "timesCorrect",
+        "timesMissed",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "QuizAttempt": {
+      "title": "QuizAttempt",
+      "description": "Immutable record of a completed quiz attempt and its score breakdown.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studySetId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "quizType": { "type": "string", "enum": ["multiple_choice", "true_false", "mixed"] },
+        "score": { "type": "integer" },
+        "total": { "type": "integer" },
+        "percent": { "type": "integer" },
+        "answers": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "studySetId", "quizType", "score", "total", "percent", "answers", "createdAt"]
+    },
+    "StudyLog": {
+      "title": "StudyLog",
+      "description": "Immutable study activity event used for daily goals, streaks, and points.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studySetId": { "type": "string", "maxLength": 128 },
+        "studySetTitle": { "type": "string", "maxLength": 120 },
+        "type": { "type": "string", "enum": ["flashcard", "quiz", "summary", "upload"] },
+        "label": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "points": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "studySetId", "studySetTitle", "type", "label", "points", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile and preferences document."
+    },
+    "/users/{userId}/studySets/{setId}": {
+      "schema": { "$ref": "#/entities/StudySet" },
+      "description": "User-owned study sets with summary metadata."
+    },
+    "/users/{userId}/studySets/{setId}/materials/{materialId}": {
+      "schema": { "$ref": "#/entities/StudyMaterial" },
+      "description": "Uploaded material extracted text and metadata."
+    },
+    "/users/{userId}/studySets/{setId}/flashcards/{cardId}": {
+      "schema": { "$ref": "#/entities/Flashcard" },
+      "description": "Combined AI and manual flashcards for a study set."
+    },
+    "/users/{userId}/studySets/{setId}/drafts/{draftId}": {
+      "schema": { "$ref": "#/entities/FlashcardDraft" },
+      "description": "Unfinished manual flashcard batch draft."
+    },
+    "/users/{userId}/studySets/{setId}/questions/{questionId}": {
+      "schema": { "$ref": "#/entities/QuizQuestion" },
+      "description": "Generated quiz questions for a study set."
+    },
+    "/users/{userId}/studySets/{setId}/quizAttempts/{attemptId}": {
+      "schema": { "$ref": "#/entities/QuizAttempt" },
+      "description": "Immutable quiz attempt history records."
+    },
+    "/users/{userId}/studyLogs/{logId}": {
+      "schema": { "$ref": "#/entities/StudyLog" },
+      "description": "Immutable daily study activity entries."
+    }
+  }
+}

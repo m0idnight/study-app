@@ -1,0 +1,6 @@
+{
+  "name": "Shelly",
+  "description": "A calm, coquette pink AI study corner for turning uploaded materials into notes, flashcards, and quizzes.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
