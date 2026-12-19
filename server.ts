@@ -14,18 +14,27 @@ import { GoogleGenAI } from '@google/genai';
 
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = '0.0.0.0';
-const MODEL = 'gemini-helium';
+// Fast multi-model fallback chain (all standard/free-tier supported via @google/genai Interactions API)
+const MODEL_CHAIN: ReadonlyArray<{ id: string; supportsMinimal: boolean }> = [
+  { id: 'gemini-3.5-flash-lite', supportsMinimal: true },
+  { id: 'gemini-helium', supportsMinimal: true },
+  { id: 'gemini-4-hydrogen', supportsMinimal: false },
+];
+const PER_MODEL_TIMEOUT_MS = 35_000;
 
 // Shared configurable upload limits (single source of truth for frontend & backend)
-const MAX_FILE_MB = Math.max(1, Math.min(200, Number(process.env.SHELLY_MAX_FILE_MB) || 128));
+// No separate per-file limit: any single file can be up to the combined 200 MB upload limit.
 const MAX_FILES = Math.max(1, Math.min(20, Number(process.env.SHELLY_MAX_FILES) || 10));
-const MAX_COMBINED_MB = Math.max(MAX_FILE_MB, Math.min(300, Number(process.env.SHELLY_MAX_COMBINED_MB) || 200));
-const MAX_FILE_BYTES = MAX_FILE_MB * 1024 * 1024;
+const MAX_COMBINED_MB = Math.max(1, Math.min(200, Number(process.env.SHELLY_MAX_COMBINED_MB) || 200));
+const MAX_FILE_MB = MAX_COMBINED_MB;
+const MAX_FILE_BYTES = MAX_COMBINED_MB * 1024 * 1024;
 const MAX_COMBINED_BYTES = MAX_COMBINED_MB * 1024 * 1024;
 const MAX_ZIP_ENTRIES = 1500;
 const MAX_ZIP_UNCOMPRESSED_BYTES = 250 * 1024 * 1024;
 const CHUNK_SIZE = 16000;
-const MAX_EXTRACTED_CHARS = 250000;
+const SUMMARIZE_SINGLE_PASS_CHARS = 60000;
+const SUMMARIZE_CHUNK_SIZE = 28000;
+const MAX_EXTRACTED_CHARS = 350000;
 
 const ALLOWED_EXTENSIONS = new Set(['pdf', 'docx', 'pptx', 'txt', 'jpg', 'jpeg', 'png', 'webp']);
 
@@ -52,6 +61,11 @@ const EXTENSION_MIME_MAP: Record<string, string[]> = {
 
 const app = express();
 app.use(express.json({ limit: '20mb' }));
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  next();
+});
 
 // Shared Gemini client (server-side only)
 function getGeminiClient(): GoogleGenAI {
@@ -110,6 +124,41 @@ function formatGeminiError(err: unknown): { status: number; message: string } {
   };
 }
 
+async function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          const timeoutErr = new Error(`${label} timed out after ${Math.round(ms / 1000)}s`);
+          (timeoutErr as unknown as { status: number }).status = 408;
+          reject(timeoutErr);
+        }, ms);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function runWithConcurrency<T, R>(
+  items: T[],
+  concurrency: number,
+  worker: (item: T, index: number) => Promise<R>
+): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let nextIndex = 0;
+  const runners = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+    while (nextIndex < items.length) {
+      const i = nextIndex++;
+      results[i] = await worker(items[i], i);
+    }
+  });
+  await Promise.all(runners);
+  return results;
+}
+
 async function callGeminiText(params: {
   systemInstruction: string;
   input:
@@ -124,10 +173,14 @@ async function callGeminiText(params: {
   thinkingLevel?: 'minimal' | 'low' | 'medium';
 }): Promise<string> {
   const ai = getGeminiClient();
-  const maxAttempts = 3;
   let lastError: unknown;
 
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+  for (let i = 0; i < MODEL_CHAIN.length; i++) {
+    const candidate = MODEL_CHAIN[i];
+    const requestedLevel = params.thinkingLevel ?? 'minimal';
+    const effectiveLevel =
+      requestedLevel === 'minimal' && !candidate.supportsMinimal ? 'low' : requestedLevel;
+
     try {
       const responseFormat = params.json
         ? params.schema
@@ -135,28 +188,48 @@ async function callGeminiText(params: {
           : { type: 'text' as const, mime_type: 'application/json' as const }
         : undefined;
 
-      const interaction = await ai.interactions.create({
-        model: MODEL,
-        input: params.input as Parameters<typeof ai.interactions.create>[0]['input'],
-        system_instruction: params.systemInstruction,
-        store: false,
-        ...(responseFormat ? { response_format: responseFormat } : {}),
-        ...(params.thinkingLevel ? { generation_config: { thinking_level: params.thinkingLevel } } : {}),
-      });
+      const interaction = await withTimeout(
+        ai.interactions.create({
+          model: candidate.id,
+          input: params.input as Parameters<typeof ai.interactions.create>[0]['input'],
+          system_instruction: params.systemInstruction,
+          store: false,
+          ...(responseFormat ? { response_format: responseFormat } : {}),
+          generation_config: { thinking_level: effectiveLevel },
+        }),
+        PER_MODEL_TIMEOUT_MS,
+        `Model ${candidate.id}`
+      );
 
       const text = interaction.output_text?.trim();
       if (!text) {
-        throw new Error('Shelly received an empty response. Please try again.');
+        const emptyErr = new Error('Shelly received an empty response. Please try again.');
+        (emptyErr as unknown as { status: number }).status = 502;
+        throw emptyErr;
       }
       return text;
     } catch (err) {
       lastError = err;
       const status = getHttpStatus(err);
-      const retryable = status === 408 || status === 429 || status === 500 || status === 502 || status === 503 || status === 504;
-      if (!retryable || attempt === maxAttempts) {
+      const raw = err instanceof Error ? err.message : String(err);
+      const shouldFailover =
+        status === 404 ||
+        status === 408 ||
+        status === 429 ||
+        status === 500 ||
+        status === 502 ||
+        status === 503 ||
+        status === 504 ||
+        raw.includes('RESOURCE_EXHAUSTED') ||
+        raw.includes('NOT_FOUND') ||
+        raw.includes('empty response') ||
+        raw.includes('timed out');
+
+      // Non-retryable client/auth errors (e.g. invalid API key 403) fail fast
+      if (!shouldFailover || i === MODEL_CHAIN.length - 1) {
         throw err;
       }
-      await sleep(700 * Math.pow(2, attempt - 1));
+      await sleep(status === 429 ? 250 : 120);
     }
   }
   throw lastError;
@@ -209,6 +282,22 @@ function distributeCount(total: number, numChunks: number): number[] {
 
 function normalizeTextForMatch(text: string): string {
   return text.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function stripStrayLatex(text: string): string {
+  return text
+    .replace(/\\rightarrow|\\to\b/g, '→')
+    .replace(/\\leftarrow/g, '←')
+    .replace(/\\leftrightarrow/g, '↔')
+    .replace(/\\times/g, '×')
+    .replace(/\\leq|\\le\b/g, '≤')
+    .replace(/\\geq|\\ge\b/g, '≥')
+    .replace(/\\approx|\\sim\b/g, '≈')
+    .replace(/\\pm/g, '±')
+    .replace(/\\text\{([^{}]*)\}/g, '$1')
+    .replace(/\\mathrm\{([^{}]*)\}/g, '$1')
+    .replace(/\$\$([\s\S]*?)\$\$/g, '$1')
+    .replace(/\$([^$\n]{1,60})\$/g, '$1');
 }
 
 function verifyMagicBytes(buffer: Buffer, ext: string): boolean {
@@ -649,6 +738,10 @@ function purgeExpiredChunkSessions() {
   }
 }
 
+purgeExpiredChunkSessions();
+const purgeTimer = setInterval(purgeExpiredChunkSessions, 60 * 60 * 1000);
+if (typeof purgeTimer.unref === 'function') purgeTimer.unref();
+
 const chunkInitSchema = z.object({
   originalName: z.string().min(1).max(200),
   mimeType: z.string().max(120).optional().default(''),
@@ -669,9 +762,9 @@ app.post('/api/materials/upload/init', (req, res) => {
       error: `Unsupported file format (.${ext || 'unknown'}). Allowed: PDF, DOCX, PPTX, TXT, JPG, PNG, WEBP.`,
     });
   }
-  if (fileSize > MAX_FILE_BYTES) {
+  if (fileSize > MAX_COMBINED_BYTES) {
     return res.status(413).json({
-      error: `File exceeds the ${MAX_FILE_MB} MB upload limit.`,
+      error: `File exceeds the ${MAX_COMBINED_MB} MB total upload limit.`,
     });
   }
 
@@ -705,9 +798,9 @@ app.post('/api/materials/upload/chunk', (req, res) => {
     if (!chunk || chunk.buffer.length === 0) {
       return res.status(400).json({ error: 'Empty upload chunk received.' });
     }
-    if (session.receivedBytes + chunk.buffer.length > MAX_FILE_BYTES) {
+    if (session.receivedBytes + chunk.buffer.length > MAX_COMBINED_BYTES) {
       cleanupChunkSession(uploadId);
-      return res.status(413).json({ error: `File exceeds the ${MAX_FILE_MB} MB upload limit.` });
+      return res.status(413).json({ error: `File exceeds the ${MAX_COMBINED_MB} MB total upload limit.` });
     }
     try {
       fs.appendFileSync(session.filePath, chunk.buffer);
@@ -749,7 +842,7 @@ app.post('/api/materials/extract', (req, res) => {
       if (uploadErr instanceof multer.MulterError) {
         if (uploadErr.code === 'LIMIT_FILE_SIZE') {
           return res.status(413).json({
-            error: `One or more files exceed the ${MAX_FILE_MB} MB per-file limit.`,
+            error: `Upload exceeds the ${MAX_COMBINED_MB} MB total upload limit.`,
           });
         }
         if (uploadErr.code === 'LIMIT_FILE_COUNT') {
@@ -851,32 +944,38 @@ STRICT FORMATTING RULES:
 - NEVER output LaTeX or math delimiters (no $...$, $$...$$, \\text{...}, \\frac{...}, \\rightarrow, \\sim). Always write formulas, ions, and symbols in clean readable plain text or Unicode (e.g., C₆H₁₂O₆, O₂, CO₂, H₂O, H⁺, NAD⁺, →, ~, ×, ≤, ≥).
 - Preserve concrete specifics accurately: exact definitions, numbers, units, yields, dates, names, locations, equations, cause-and-effect steps, comparisons, and exceptions.`;
 
+  const sourceTitles = sources
+    .filter((s) => s.text.trim().length > 0)
+    .map((s, i) => `${i + 1}. ${s.title}`)
+    .join('\n');
+
   try {
     let summary = '';
 
-    if (combinedSource.length <= 32000) {
+    if (combinedSource.length <= SUMMARIZE_SINGLE_PASS_CHARS) {
       summary = await callGeminiText({
         systemInstruction: system,
-        input: `${combinedSource}\n\nCreate one complete set of concrete study notes from ALL source materials above.\n\nIMPORTANT:\n- Read every source material before writing.\n- Preserve meaningful information, exact values, definitions, and unique facts from every file.\n- Do not treat short titles or slide text as empty.\n- Do not invent missing explanations.\n\nLENGTH:\n${lengthInstructions[length]}\n\nFORMAT:\n${formatInstructions[format]}\n\nAdditional student instructions:\n${focus.trim() || 'Organize the material clearly for focused studying.'}\n\nFollow the selected format and strict formatting rules faithfully.`,
+        input: `${combinedSource}\n\nCreate one complete set of concrete study notes covering ALL source materials listed below:\n${sourceTitles}\n\nIMPORTANT:\n- Read and include EVERY source material and pasted note above (do not skip later files).\n- Preserve meaningful information, exact values, definitions, and unique facts from every file.\n- Do not treat short titles or slide text as empty.\n- Do not invent missing explanations.\n\nLENGTH:\n${lengthInstructions[length]}\n\nFORMAT:\n${formatInstructions[format]}\n\nAdditional student instructions:\n${focus.trim() || 'Organize the material clearly for focused studying.'}\n\nFollow the selected format and strict formatting rules faithfully.`,
+        thinkingLevel: 'minimal',
       });
     } else {
-      const chunks = splitTextIntoChunks(combinedSource, CHUNK_SIZE).slice(0, 8);
-      const chunkNotes: string[] = [];
-      for (let i = 0; i < chunks.length; i++) {
+      const chunks = splitTextIntoChunks(combinedSource, SUMMARIZE_CHUNK_SIZE).slice(0, 12);
+      const chunkNotes = await runWithConcurrency(chunks, 3, async (chunk, i) => {
         const note = await callGeminiText({
           systemInstruction: system,
-          input: `Section ${i + 1} of ${chunks.length}:\n\n${chunks[i]}\n\nExtract accurate, concrete, source-grounded study notes from this section. Preserve meaningful headings, definitions, exact numbers, dates, formulas, facts, examples, and details. Do not invent information or use LaTeX.`,
-          thinkingLevel: 'low',
+          input: `Section ${i + 1} of ${chunks.length}:\n\n${chunk}\n\nExtract accurate, concrete, source-grounded study notes from this section. Preserve meaningful headings, definitions, exact numbers, dates, formulas, facts, examples, and details. Do not invent information or use LaTeX.`,
+          thinkingLevel: 'minimal',
         });
-        chunkNotes.push(`### Section ${i + 1}\n${note}`);
-      }
+        return `### Section ${i + 1}\n${note}`;
+      });
       summary = await callGeminiText({
         systemInstruction: system,
-        input: `Processed section notes:\n\n${chunkNotes.join('\n\n')}\n\nCreate the final polished study notes combining all sections without losing unique concrete details.\n\nLENGTH:\n${lengthInstructions[length]}\n\nFORMAT:\n${formatInstructions[format]}\n\nAdditional student instructions:\n${focus.trim() || 'Organize the material clearly.'}\n\nFollow the selected format and strict formatting rules exactly.`,
+        input: `ALL source materials to cover:\n${sourceTitles}\n\nProcessed section notes:\n\n${chunkNotes.join('\n\n')}\n\nCreate the final polished study notes combining ALL sections and EVERY source listed above without losing unique concrete details.\n\nLENGTH:\n${lengthInstructions[length]}\n\nFORMAT:\n${formatInstructions[format]}\n\nAdditional student instructions:\n${focus.trim() || 'Organize the material clearly.'}\n\nFollow the selected format and strict formatting rules exactly.`,
+        thinkingLevel: 'low',
       });
     }
 
-    return res.json({ summary });
+    return res.json({ summary: stripStrayLatex(summary) });
   } catch (err) {
     const formatted = formatGeminiError(err);
     return res.status(formatted.status).json({ error: formatted.message });
@@ -926,12 +1025,14 @@ app.post('/api/ai/flashcards', async (req, res) => {
   };
 
   try {
+    let carryOver = 0;
     for (let i = 0; i < chunks.length && allCards.length < count; i++) {
-      let remaining = allocations[i];
+      let remaining = allocations[i] + carryOver;
+      carryOver = 0;
       let safetyRounds = 0;
-      while (remaining > 0 && allCards.length < count && safetyRounds < 6) {
+      while (remaining > 0 && allCards.length < count && safetyRounds < 10) {
         safetyRounds++;
-        const batchSize = Math.min(10, remaining);
+        const batchSize = Math.min(12, remaining);
         const recentQuestions = allCards.slice(-30).map((c) => `- ${c.front}`).join('\n');
         const prompt = `Study material section:\n\n${chunks[i]}\n\nGenerate up to ${batchSize} NEW, concrete, non-repetitive flashcards from ONLY this section.\nFocus on high-yield definitions, exact numbers/yields/dates, formulas, locations, mechanisms, comparisons, cause-and-effect, and exceptions.\nEach answer must give the exact concrete fact—never vague summaries.\nIf the material does not contain enough distinct facts for ${batchSize} unique cards, return fewer cards rather than repeating or inventing information.\n${recentQuestions ? `\nDo NOT create questions similar to these already generated:\n${recentQuestions}\n` : ''}\nReturn a JSON array of objects with "front" and "back" strings (no LaTeX).`;
 
@@ -940,7 +1041,7 @@ app.post('/api/ai/flashcards', async (req, res) => {
           input: prompt,
           json: true,
           schema: cardJsonSchema,
-          thinkingLevel: 'low',
+          thinkingLevel: 'minimal',
         });
 
         let items: unknown;
@@ -968,6 +1069,7 @@ app.post('/api/ai/flashcards', async (req, res) => {
         if (added === 0) break;
         remaining -= added;
       }
+      if (remaining > 0) carryOver = remaining;
     }
 
     if (allCards.length === 0) {
@@ -996,7 +1098,7 @@ app.post('/api/ai/flashcards', async (req, res) => {
 // --- AI QUIZ ---
 const quizSchema = z.object({
   sources: z.array(z.object({ title: z.string(), text: z.string() })).min(1),
-  count: z.number().int().min(1).max(50).default(10),
+  count: z.number().int().min(1).max(100).default(10),
   type: z.enum(['true_false', 'multiple_choice', 'mixed']).default('multiple_choice'),
   customInstructions: z.string().max(600).optional().default(''),
 });
@@ -1004,7 +1106,7 @@ const quizSchema = z.object({
 app.post('/api/ai/quiz', async (req, res) => {
   const parsed = quizSchema.safeParse(req.body);
   if (!parsed.success) {
-    return res.status(400).json({ error: 'Please select valid quiz settings (1–50 questions) and include study materials.' });
+    return res.status(400).json({ error: 'Please select valid quiz settings (1–100 questions) and include study materials.' });
   }
 
   const { sources, count, type, customInstructions } = parsed.data;
@@ -1042,7 +1144,7 @@ app.post('/api/ai/quiz', async (req, res) => {
     },
   };
 
-  const chunks = splitTextIntoChunks(fullText, CHUNK_SIZE).slice(0, 8);
+  const chunks = splitTextIntoChunks(fullText, CHUNK_SIZE).slice(0, 10);
   const allocations = distributeCount(count, chunks.length);
   const allQuestions: Array<{
     question: string;
@@ -1054,13 +1156,15 @@ app.post('/api/ai/quiz', async (req, res) => {
   const seen = new Set<string>();
 
   try {
+    let carryOver = 0;
     for (let i = 0; i < chunks.length && allQuestions.length < count; i++) {
-      let remaining = allocations[i];
+      let remaining = allocations[i] + carryOver;
+      carryOver = 0;
       let safetyRounds = 0;
-      while (remaining > 0 && allQuestions.length < count && safetyRounds < 5) {
+      while (remaining > 0 && allQuestions.length < count && safetyRounds < 10) {
         safetyRounds++;
-        const batchSize = Math.min(10, remaining);
-        const recent = allQuestions.slice(-25).map((q) => `- ${q.question}`).join('\n');
+        const batchSize = Math.min(12, remaining);
+        const recent = allQuestions.slice(-30).map((q) => `- ${q.question}`).join('\n');
         const prompt = `Study material section:\n\n${chunks[i]}\n\nGenerate up to ${batchSize} NEW, concrete quiz questions from ONLY this section.\n${formatInstruction}\nTest exact definitions, numbers/yields/dates, locations, formulas, mechanisms, comparisons, and exceptions.\nFor multiple-choice questions, make all 3 distractors plausible and from the same domain/topic. For true/false questions, write one clear verifiable statement (no double negatives).\nDouble-check that correct_index points to the exact right option in the array.\nEach explanation must be 1–2 concrete sentences stating why the right answer is correct based directly on the material.\n${customInstructions.trim() ? `Additional student instructions: ${customInstructions.trim()}\n` : ''}${recent ? `Do NOT repeat these questions:\n${recent}\n` : ''}\nReturn a valid JSON array only (no LaTeX).`;
 
         const raw = await callGeminiText({
@@ -1068,7 +1172,7 @@ app.post('/api/ai/quiz', async (req, res) => {
           input: prompt,
           json: true,
           schema: quizJsonSchema,
-          thinkingLevel: 'low',
+          thinkingLevel: 'minimal',
         });
 
         let items: unknown;
@@ -1127,6 +1231,7 @@ app.post('/api/ai/quiz', async (req, res) => {
         if (added === 0) break;
         remaining -= added;
       }
+      if (remaining > 0) carryOver = remaining;
     }
 
     if (allQuestions.length === 0) {

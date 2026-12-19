@@ -16,8 +16,9 @@ interface SignInPageProps {
   onSignOut?: () => Promise<void>;
 }
 
-function friendlyAuthError(err: unknown): string {
+function friendlyAuthError(err: unknown, flow: 'email' | 'google' = 'email'): string {
   const code = (err as { code?: string })?.code ?? '';
+  const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
   switch (code) {
     case 'auth/invalid-credential':
     case 'auth/wrong-password':
@@ -31,10 +32,24 @@ function friendlyAuthError(err: unknown): string {
       return 'Please choose a password with at least 6 characters.';
     case 'auth/too-many-requests':
       return 'Too many attempts right now. Please wait a moment and try again.';
+    case 'auth/unauthorized-domain':
+      return `Sign-in is not enabled for "${host}" yet. Add "${host}" in Firebase Console → Authentication → Settings → Authorized domains, then refresh and try again.`;
+    case 'auth/popup-blocked':
+      return 'Your browser blocked the Google sign-in popup. Please allow popups for this site and tap Continue with Google again.';
+    case 'auth/account-exists-with-different-credential':
+      return 'An account with this email already exists using a different sign-in method (for example, email & password).';
+    case 'auth/network-request-failed':
+      return 'Could not reach sign-in servers. Please check your internet connection and try again.';
     case 'auth/operation-not-allowed':
-      return 'Email & password sign-in is not turned on yet in Firebase Authentication. You can enable it in the Firebase Console or use Continue with Google below.';
+      return flow === 'google'
+        ? 'Google sign-in is not turned on yet in Firebase Console → Authentication → Sign-in method.'
+        : 'Email & password sign-in is not turned on yet in Firebase Authentication. You can enable it in the Firebase Console or use Continue with Google below.';
+    case 'auth/internal-error':
+      return 'Google sign-in hit a temporary error. Please refresh the page and try again.';
     default:
-      return 'Could not sign in right now. Please try again.';
+      return code
+        ? `Sign-in could not complete (${code}). Please try again.`
+        : 'Could not sign in right now. Please try again.';
   }
 }
 
@@ -123,9 +138,14 @@ export function SignInPage({
     try {
       await onGoogleSignIn();
     } catch (err) {
+      const code = (err as { code?: string })?.code ?? '';
       const msg = err instanceof Error ? err.message : '';
-      if (!/popup-closed-by-user/i.test(msg)) {
-        setError('Google sign-in could not complete right now. Please try again.');
+      if (
+        code !== 'auth/popup-closed-by-user' &&
+        code !== 'auth/cancelled-popup-request' &&
+        !/popup-closed-by-user|cancelled-popup-request/i.test(msg)
+      ) {
+        setError(friendlyAuthError(err, 'google'));
       }
     } finally {
       setBusy(null);

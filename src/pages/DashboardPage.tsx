@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { SlidersHorizontal } from 'lucide-react';
 import type { AppRoute, ShellyStore, StudySet } from '../types/shelly';
-import { computeDashboardStats, getSetMastery, pickCheer } from '../lib/storage';
+import { computeDashboardStats, pickCheer } from '../lib/storage';
 import { ConfirmDialog, ShellyBunnyCard } from '../components/ShellyPrimitives';
+import { PWAInstallButton } from '../components/PWAControls';
 
 interface DashboardPageProps {
   store: ShellyStore;
@@ -172,6 +173,9 @@ export function DashboardPage({ store, onNavigate, onUpdateGoal, onDeleteSet }: 
             <button type="button" onClick={() => scrollToSection('studies', 'my-study-sets')}>
               My study sets
             </button>
+            <div className="pt-2">
+              <PWAInstallButton compact />
+            </div>
           </section>
         </aside>
 
@@ -204,15 +208,6 @@ export function DashboardPage({ store, onNavigate, onUpdateGoal, onDeleteSet }: 
                   my study sets <span>୨୧</span>
                 </h2>
               </div>
-              {sets.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => onNavigate({ page: 'upload' })}
-                  className="table-add-link"
-                >
-                  + Add study set
-                </button>
-              )}
             </div>
 
             {sets.length > 0 ? (
@@ -222,16 +217,13 @@ export function DashboardPage({ store, onNavigate, onUpdateGoal, onDeleteSet }: 
                     <tr>
                       <th>Study material</th>
                       <th>Quiz activity</th>
-                      <th>Accuracy</th>
                       <th>Open</th>
                       <th>Manage</th>
                     </tr>
                   </thead>
                   <tbody>
                     {sets.map((s) => {
-                      const mastery = getSetMastery(s);
                       const answered = s.quizAttempts.reduce((sum, a) => sum + a.total, 0);
-                      const accuracy = mastery.avgQuizPercent ?? 0;
                       return (
                         <tr key={s.id}>
                           <td>
@@ -251,9 +243,6 @@ export function DashboardPage({ store, onNavigate, onUpdateGoal, onDeleteSet }: 
                             ) : (
                               <span className="table-pill not-started">Not started</span>
                             )}
-                          </td>
-                          <td>
-                            <span className="accuracy-label tabular-nums">{accuracy}%</span>
                           </td>
                           <td>
                             <button
@@ -396,9 +385,7 @@ export function DashboardPage({ store, onNavigate, onUpdateGoal, onDeleteSet }: 
             {sets.length > 0 ? (
               <div className="collection-grid">
                 {sets.map((s) => {
-                  const mastery = getSetMastery(s);
                   const answered = s.quizAttempts.reduce((sum, a) => sum + a.total, 0);
-                  const accuracy = mastery.avgQuizPercent ?? 0;
                   return (
                     <article key={s.id} className="collection-card">
                       <button
@@ -415,9 +402,7 @@ export function DashboardPage({ store, onNavigate, onUpdateGoal, onDeleteSet }: 
                         <div className="collection-info">
                           <h3>{s.title}</h3>
                           <p className="tabular-nums">
-                            {answered} quiz answers
-                            <span>·</span>
-                            {accuracy}% accuracy
+                            {answered} quiz {answered === 1 ? 'answer' : 'answers'}
                           </p>
                         </div>
                       </button>
@@ -448,39 +433,6 @@ export function DashboardPage({ store, onNavigate, onUpdateGoal, onDeleteSet }: 
             )}
           </section>
 
-          {/* Gentle weak topic suggestions (only appears when needed) */}
-          {stats.weakSets.length > 0 && (
-            <section className="sidebar-widget mt-6">
-              <div className="widget-heading">
-                <span className="widget-flower" aria-hidden="true">✿</span>
-                <h3>gentle review suggestions</h3>
-              </div>
-              <div className="divide-y divide-[#f0e1e6]">
-                {stats.weakSets.map(({ set, missedCount, avgAccuracy }) => (
-                  <div
-                    key={set.id}
-                    className="py-2.5 first:pt-0 last:pb-0 flex flex-wrap items-center justify-between gap-2"
-                  >
-                    <div className="min-w-0">
-                      <p className="text-xs font-bold text-[#594650] truncate">{set.title}</p>
-                      <p className="text-[11px] text-[#9b8490] tabular-nums">
-                        {missedCount > 0 ? `${missedCount} missed` : ''}
-                        {missedCount > 0 && avgAccuracy !== null ? ' · ' : ''}
-                        {avgAccuracy !== null ? `${avgAccuracy}% avg` : ''}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => onNavigate({ page: 'quiz', id: set.id, mode: 'setup' })}
-                      className="manage-edit"
-                    >
-                      Practice again
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </section>
-          )}
 
           {/* Encouragement note */}
           <section className="planner-note">

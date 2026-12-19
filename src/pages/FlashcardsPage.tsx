@@ -82,6 +82,10 @@ export function FlashcardsPage({
   const [resultFilter, setResultFilter] = useState<'all' | 'known' | 'learning'>('all');
   const [cheer, setCheer] = useState(() => pickCheer('done'));
   const [doneCheer, setDoneCheer] = useState(() => pickCheer('done'));
+  const [dragOffset, setDragOffset] = useState(0);
+  const [isDragging, setIsDragging] = useState(false);
+  const dragStartRef = useRef<{ x: number; y: number; pointerId: number } | null>(null);
+  const didSwipeRef = useRef(false);
 
   const filteredCards = useMemo(() => {
     if (filter === 'all') return set.flashcards;
@@ -895,7 +899,6 @@ export function FlashcardsPage({
     }
 
     if (sessionDone) {
-      const percent = Math.round((knownCards.length / Math.max(1, studyDeck.length)) * 100);
       const displayedResultCards = studyDeck.filter((c) => {
         const isKnown = sessionAnswers[c.id] ? sessionAnswers[c.id] === 'known' : c.known;
         if (resultFilter === 'known') return isKnown;
@@ -910,7 +913,7 @@ export function FlashcardsPage({
               Session Complete
             </p>
             <h1 className="shelly-display text-3xl sm:text-4xl font-semibold text-[#594650] tabular-nums">
-              {knownCards.length} / {studyDeck.length} ({percent}%)
+              {knownCards.length} / {studyDeck.length}
             </h1>
             <p className="text-sm sm:text-base text-[#8c7380]">{doneCheer}</p>
 
@@ -1112,42 +1115,114 @@ export function FlashcardsPage({
           <NoticeBanner tone="error" message={studyNotice} onDismiss={() => setStudyNotice(null)} />
         )}
 
-        {/* 3D Flip Card */}
-        <div className="flashcard-perspective">
-          <button
-            type="button"
-            onClick={() => {
-              playSoftChime('flip', soundEnabled);
-              setFlipped((f) => !f);
-            }}
-            aria-label={flipped ? 'Show question' : 'Flip card to show answer'}
-            className="w-full text-left block cursor-pointer"
+        {/* 3D Flip Card with Swipe Left / Right */}
+        <div className="flashcard-perspective relative select-none">
+          {/* Swipe indicator badges */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute top-4 left-4 z-20 rounded-full border-2 border-[#6cb889] bg-[#eef7f1]/95 px-3.5 py-1 text-xs font-extrabold uppercase tracking-wider text-[#284f38] shadow-xs transition-opacity"
+            style={{ opacity: dragOffset > 20 ? Math.min(1, (dragOffset - 20) / 65) : 0 }}
           >
-            <div className={`flashcard-inner ${flipped ? 'is-flipped' : ''}`}>
-              <div className="flashcard-face shelly-card p-7 sm:p-10 flex flex-col items-center justify-center text-center">
-                <span className="text-xs font-bold tracking-[0.14em] uppercase text-[#a65f7b] mb-4">
-                  Question
-                </span>
-                <p className="shelly-display text-xl sm:text-2xl font-normal text-[#594650] leading-relaxed max-w-xl break-words">
-                  {card.front}
-                </p>
-                <span className="mt-6 text-xs font-bold text-[#8c7380]">
-                  Tap card or press Space to reveal answer
-                </span>
+            I know this ✓
+          </div>
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute top-4 right-4 z-20 rounded-full border-2 border-[#df8aa1] bg-[#fff0f3]/95 px-3.5 py-1 text-xs font-extrabold uppercase tracking-wider text-[#8d354c] shadow-xs transition-opacity"
+            style={{ opacity: dragOffset < -20 ? Math.min(1, (-dragOffset - 20) / 65) : 0 }}
+          >
+            Still learning
+          </div>
+
+          <div
+            style={{
+              touchAction: 'pan-y',
+              transform: `translateX(${dragOffset}px) rotate(${dragOffset * 0.04}deg)`,
+              transition: isDragging ? 'none' : 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)',
+            }}
+            onPointerDown={(e) => {
+              if (e.pointerType === 'mouse' && e.button !== 0) return;
+              didSwipeRef.current = false;
+              dragStartRef.current = { x: e.clientX, y: e.clientY, pointerId: e.pointerId };
+              setIsDragging(true);
+            }}
+            onPointerMove={(e) => {
+              const start = dragStartRef.current;
+              if (!start || start.pointerId !== e.pointerId) return;
+              const dx = e.clientX - start.x;
+              const dy = e.clientY - start.y;
+              if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 10) {
+                didSwipeRef.current = true;
+                try {
+                  if (!e.currentTarget.hasPointerCapture(e.pointerId)) {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                  }
+                } catch {
+                  // Ignore if pointer capture unsupported
+                }
+                setDragOffset(Math.max(-220, Math.min(220, dx)));
+              }
+            }}
+            onPointerUp={(e) => {
+              const start = dragStartRef.current;
+              if (!start || start.pointerId !== e.pointerId) return;
+              const dx = e.clientX - start.x;
+              dragStartRef.current = null;
+              setIsDragging(false);
+              setDragOffset(0);
+
+              if (dx >= 80) {
+                didSwipeRef.current = true;
+                answerCurrentCard(true);
+              } else if (dx <= -80) {
+                didSwipeRef.current = true;
+                answerCurrentCard(false);
+              }
+            }}
+            onPointerCancel={() => {
+              dragStartRef.current = null;
+              setIsDragging(false);
+              setDragOffset(0);
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => {
+                if (didSwipeRef.current) {
+                  didSwipeRef.current = false;
+                  return;
+                }
+                playSoftChime('flip', soundEnabled);
+                setFlipped((f) => !f);
+              }}
+              aria-label={flipped ? 'Show question' : 'Flip card to show answer'}
+              className="w-full text-left block cursor-grab active:cursor-grabbing"
+            >
+              <div className={`flashcard-inner ${flipped ? 'is-flipped' : ''}`}>
+                <div className="flashcard-face shelly-card p-7 sm:p-10 flex flex-col items-center justify-center text-center">
+                  <span className="text-xs font-bold tracking-[0.14em] uppercase text-[#a65f7b] mb-4">
+                    Question
+                  </span>
+                  <p className="shelly-display text-xl sm:text-2xl font-normal text-[#594650] leading-relaxed max-w-xl break-words">
+                    {card.front}
+                  </p>
+                  <span className="mt-6 text-xs font-bold text-[#8c7380]">
+                    Tap to flip · Swipe left (still learning) or right (I know this)
+                  </span>
+                </div>
+                <div className="flashcard-face flashcard-back shelly-card bg-[#fffafd] border-[#e7c5d2] p-7 sm:p-10 flex flex-col items-center justify-center text-center">
+                  <span className="text-xs font-bold tracking-[0.14em] uppercase text-[#a65f7b] mb-4">
+                    Answer
+                  </span>
+                  <p className="text-base sm:text-lg text-[#594650] leading-relaxed max-w-xl break-words">
+                    {card.back}
+                  </p>
+                  <span className="mt-6 text-xs font-bold text-[#8c7380]">
+                    Tap to flip back · Swipe left or right to answer
+                  </span>
+                </div>
               </div>
-              <div className="flashcard-face flashcard-back shelly-card bg-[#fffafd] border-[#e7c5d2] p-7 sm:p-10 flex flex-col items-center justify-center text-center">
-                <span className="text-xs font-bold tracking-[0.14em] uppercase text-[#a65f7b] mb-4">
-                  Answer
-                </span>
-                <p className="text-base sm:text-lg text-[#594650] leading-relaxed max-w-xl break-words">
-                  {card.back}
-                </p>
-                <span className="mt-6 text-xs font-bold text-[#8c7380]">
-                  Tap to flip back
-                </span>
-              </div>
-            </div>
-          </button>
+            </button>
+          </div>
         </div>
 
         {/* Self-check buttons */}

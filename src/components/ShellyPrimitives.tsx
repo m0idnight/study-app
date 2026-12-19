@@ -450,7 +450,7 @@ export function GeneratingState({
           <div className="space-y-4">
             {/* Advancing shimmer progress bar */}
             <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-[11px] font-bold text-[#a65f7b] tabular-nums">
+              <div className="flex items-center justify-start text-[11px] font-bold text-[#a65f7b]">
                 <span className="inline-flex items-center gap-1.5">
                   <span>{liveStatus}</span>
                   <span className="inline-flex items-center gap-1 ml-0.5" aria-hidden="true">
@@ -459,7 +459,6 @@ export function GeneratingState({
                     <span className="shelly-dot" style={{ animationDelay: '320ms' }} />
                   </span>
                 </span>
-                <span>{elapsed}s</span>
               </div>
               <div className="w-full h-2.5 rounded-full bg-[#fceaf0] overflow-hidden border border-[#f2d6e2]">
                 <div

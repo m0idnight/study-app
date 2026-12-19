@@ -50,11 +50,13 @@ export function UploadPage({ existingSet, limits, onNavigate, onSaveStudySet }: 
     if (list.length === 0) return;
 
     const existingNames = new Set(queue.map((q) => `${q.file.name}:${q.file.size}`));
+    const currentValidCount = queue.filter((q) => q.status === 'ready' || q.status === 'processing' || q.status === 'done').length;
     const next: QueuedFile[] = [];
+    let addedValidCount = 0;
 
     for (const file of list) {
-      if (queue.length + next.length >= limits.maxFiles) {
-        setGlobalError(`You can select up to ${limits.maxFiles} files per upload.`);
+      if (currentValidCount + addedValidCount >= limits.maxFiles) {
+        setGlobalError(`You can upload a maximum of ${limits.maxFiles} files at a time.`);
         break;
       }
       const ext = (file.name.split('.').pop() || '').toLowerCase();
@@ -70,6 +72,11 @@ export function UploadPage({ existingSet, limits, onNavigate, onSaveStudySet }: 
       } else if (existingNames.has(`${file.name}:${file.size}`)) {
         duplicate = true;
         error = 'Already selected in this upload.';
+      }
+
+      if (!error) {
+        addedValidCount += 1;
+        existingNames.add(`${file.name}:${file.size}`);
       }
 
       next.push({
@@ -126,20 +133,34 @@ export function UploadPage({ existingSet, limits, onNavigate, onSaveStudySet }: 
         return;
       }
 
+      if (toProcess.length > limits.maxFiles) {
+        setGlobalError(`You can upload a maximum of ${limits.maxFiles} files at a time.`);
+        return;
+      }
+
       setSubmitting(true);
       const existingHashes = new Set((existingSet?.materials ?? []).map((m) => m.sha256));
       let hasHardFailure = false;
+      let finishedCount = 0;
 
-      for (let i = 0; i < toProcess.length; i++) {
-        const item = toProcess[i];
-        setProgressText(`Processing file ${i + 1} of ${toProcess.length}: ${item.file.name}`);
+      const UPLOAD_TIMEOUT_MS = 60_000;
+      const CHUNK_THRESHOLD_BYTES = 8 * 1024 * 1024;
+      const CHUNK_SIZE_BYTES = 8 * 1024 * 1024;
+
+      const processOneFile = async (item: QueuedFile) => {
+        const controller = new AbortController();
+        const timeoutId = window.setTimeout(() => controller.abort(), UPLOAD_TIMEOUT_MS);
+
+        setProgressText(
+          toProcess.length === 1
+            ? `Uploading ${item.file.name}...`
+            : `Uploading ${finishedCount + 1} of ${toProcess.length} files...`
+        );
         setQueue((prev) =>
           prev.map((q) => (q.id === item.id ? { ...q, status: 'processing', error: undefined } : q))
         );
 
         try {
-          const CHUNK_THRESHOLD_BYTES = 6 * 1024 * 1024;
-          const CHUNK_SIZE_BYTES = 5 * 1024 * 1024;
           let data: { files?: Array<Record<string, unknown>>; error?: string } = {};
 
           if (item.file.size <= CHUNK_THRESHOLD_BYTES) {
@@ -149,6 +170,7 @@ export function UploadPage({ existingSet, limits, onNavigate, onSaveStudySet }: 
             const res = await fetch('/api/materials/extract', {
               method: 'POST',
               body: formData,
+              signal: controller.signal,
             });
             data = await res.json().catch(() => ({}));
             if (!res.ok) {
@@ -163,6 +185,7 @@ export function UploadPage({ existingSet, limits, onNavigate, onSaveStudySet }: 
                 mimeType: item.file.type || '',
                 fileSize: item.file.size,
               }),
+              signal: controller.signal,
             });
             const initData = await initRes.json().catch(() => ({}));
             if (!initRes.ok || !initData.uploadId) {
@@ -185,6 +208,7 @@ export function UploadPage({ existingSet, limits, onNavigate, onSaveStudySet }: 
               const chunkRes = await fetch('/api/materials/upload/chunk', {
                 method: 'POST',
                 body: chunkForm,
+                signal: controller.signal,
               });
               const chunkData = await chunkRes.json().catch(() => ({}));
               if (!chunkRes.ok) {
@@ -193,11 +217,12 @@ export function UploadPage({ existingSet, limits, onNavigate, onSaveStudySet }: 
               offset = end;
             }
 
-            setProgressText(`Extracting readable text from ${item.file.name}...`);
+            setProgressText(`Reading text from ${item.file.name}...`);
             const completeRes = await fetch('/api/materials/upload/complete', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ uploadId }),
+              signal: controller.signal,
             });
             data = await completeRes.json().catch(() => ({}));
             if (!completeRes.ok) {
@@ -233,7 +258,7 @@ export function UploadPage({ existingSet, limits, onNavigate, onSaveStudySet }: 
                   : q
               )
             );
-            continue;
+            return;
           }
 
           if (existingHashes.has(result.sha256)) {
@@ -249,7 +274,7 @@ export function UploadPage({ existingSet, limits, onNavigate, onSaveStudySet }: 
                   : q
               )
             );
-            continue;
+            return;
           }
 
           existingHashes.add(result.sha256);
@@ -281,12 +306,36 @@ export function UploadPage({ existingSet, limits, onNavigate, onSaveStudySet }: 
           );
         } catch (err) {
           hasHardFailure = true;
-          const msg = err instanceof Error ? err.message : 'Upload failed.';
+          const isTimeout =
+            (err instanceof DOMException && err.name === 'AbortError') ||
+            (err instanceof Error && err.name === 'AbortError');
+          const msg = isTimeout
+            ? 'Upload took longer than 1 minute and was stopped. Please try a smaller file or check your connection.'
+            : err instanceof Error
+              ? err.message
+              : 'Upload failed.';
           setQueue((prev) =>
             prev.map((q) => (q.id === item.id ? { ...q, status: 'error', error: msg } : q))
           );
+        } finally {
+          window.clearTimeout(timeoutId);
+          finishedCount += 1;
+          if (finishedCount < toProcess.length) {
+            setProgressText(`Uploaded ${finishedCount} of ${toProcess.length} files...`);
+          }
         }
-      }
+      };
+
+      // Upload up to 3 files concurrently so multi-file uploads finish much faster
+      const CONCURRENCY = Math.min(3, toProcess.length);
+      let cursor = 0;
+      const workers = Array.from({ length: CONCURRENCY }, async () => {
+        while (cursor < toProcess.length) {
+          const current = toProcess[cursor++];
+          await processOneFile(current);
+        }
+      });
+      await Promise.all(workers);
 
       setSubmitting(false);
       setProgressText('');

@@ -121,7 +121,7 @@ export function QuizPage({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           sources,
-          count: Math.max(1, Math.min(50, count)),
+          count: Math.max(1, Math.min(100, count)),
           type: quizType,
           customInstructions,
         }),
@@ -500,7 +500,7 @@ export function QuizPage({
             Quiz Results
           </p>
           <h1 className="shelly-display text-4xl sm:text-5xl font-semibold text-[#594650] tabular-nums">
-            {activeAttempt.score} / {activeAttempt.total} ({activeAttempt.percent}%)
+            {activeAttempt.score} / {activeAttempt.total}
           </h1>
           <p className="text-sm sm:text-base text-[#8c7380]">{resultCheer}</p>
 
@@ -706,7 +706,7 @@ export function QuizPage({
               <div key={a.id} className="p-5 flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <p className="text-sm font-extrabold text-[#594650] tabular-nums">
-                    {a.score} / {a.total} ({a.percent}%)
+                    {a.score} / {a.total}
                   </p>
                   <p className="text-xs text-[#8c7380]">
                     {a.quizType.replace('_', ' ')} · {formatRelativeDate(a.createdAt)}
@@ -830,10 +830,10 @@ export function QuizPage({
 
         <div>
           <label htmlFor="quiz-count" className="block text-sm font-extrabold text-[#594650] mb-2">
-            Number of questions (1–50)
+            Number of questions (1–100)
           </label>
           <div className="flex flex-wrap items-center gap-2">
-            {[5, 10, 15, 20].map((n) => (
+            {[5, 10, 15, 20, 50, 100].map((n) => (
               <button
                 key={n}
                 type="button"
@@ -851,9 +851,9 @@ export function QuizPage({
               id="quiz-count"
               type="number"
               min={1}
-              max={50}
+              max={100}
               value={count}
-              onChange={(e) => setCount(Math.max(1, Math.min(50, Number(e.target.value) || 1)))}
+              onChange={(e) => setCount(Math.max(1, Math.min(100, Number(e.target.value) || 1)))}
               className="w-24 min-h-[42px] px-3 rounded-xl border border-[#f0dce4] bg-[#fffafd] text-sm font-bold text-[#594650] tabular-nums"
             />
           </div>

@@ -276,7 +276,7 @@ export function StudySetPage({
             </h2>
             <p className="text-sm text-[#8c7380] leading-relaxed">
               {mastery.totalAttempts > 0
-                ? `${mastery.totalAttempts} ${mastery.totalAttempts === 1 ? 'attempt' : 'attempts'} · ${mastery.avgQuizPercent}% average score.`
+                ? `${mastery.totalAttempts} ${mastery.totalAttempts === 1 ? 'attempt' : 'attempts'} completed.`
                 : 'Test yourself with multiple-choice, true/false, or mixed quizzes and explanations.'}
             </p>
           </div>

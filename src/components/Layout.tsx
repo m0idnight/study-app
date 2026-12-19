@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { BookOpen, Home, LogIn, LogOut, Trash2, UploadCloud, User } from 'lucide-react';
 import type { User as FirebaseUser } from 'firebase/auth';
 import type { AppRoute } from '../types/shelly';
-import { OfflineIndicator } from './PWAControls';
+import { OfflineIndicator, PWAInstallButton } from './PWAControls';
 import { ConfirmDialog, ShellyBunnyBadge } from './ShellyPrimitives';
 
 interface LayoutProps {
@@ -195,6 +195,9 @@ export function Layout({
                           <LogOut className="w-3.5 h-3.5 text-[#a65f7b]" />
                           <span>Sign out</span>
                         </button>
+                        <div className="pt-1 border-t border-[#f7eaef]">
+                          <PWAInstallButton compact />
+                        </div>
                         <button
                           type="button"
                           onClick={() => {
@@ -222,10 +225,11 @@ export function Layout({
       </main>
 
       {/* Original Footer with Butterfly & Ribbon */}
-      <footer className="no-print hidden md:flex justify-center items-center gap-3 py-6 px-4 border-t border-[#f0dce4] text-[#a88d99] text-xs max-w-[1120px] w-[calc(100%-48px)] mx-auto">
+      <footer className="no-print hidden md:flex justify-center items-center flex-wrap gap-3 py-6 px-4 border-t border-[#f0dce4] text-[#a88d99] text-xs max-w-[1120px] w-[calc(100%-48px)] mx-auto">
         <span className="shelly-butterfly" aria-hidden="true" />
         <span>A gentle space to learn and grow.</span>
         <span className="shelly-ribbon" aria-hidden="true" />
+        <PWAInstallButton compact />
       </footer>
 
       {/* Consistent Study Corner Bunny Mascot (desktop/wide screens only so it never overlaps touch controls) */}

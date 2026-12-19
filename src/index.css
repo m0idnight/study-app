@@ -38,7 +38,8 @@
       radial-gradient(circle at 5% 10%, #fde8ef 0, transparent 340px),
       radial-gradient(circle at 95% 35%, #fff0e9 0, transparent 320px),
       #fff9fa;
-    overflow-x: hidden;
+    overflow-x: clip;
+    overscroll-behavior-y: contain;
   }
 
   button,
@@ -1468,6 +1469,47 @@
   }
 }
 
+@media (max-width: 768px) {
+  .study-welcome {
+    flex-direction: column;
+    align-items: flex-start;
+    padding: 24px 22px;
+    gap: 18px;
+    min-height: auto;
+  }
+  .study-welcome-circle {
+    display: none;
+  }
+  .shelly-site-header {
+    padding: 10px 16px;
+    min-height: 64px;
+    border-radius: 22px;
+    gap: 12px;
+  }
+  .shelly-brand-mark {
+    width: 38px;
+    height: 38px;
+    border-radius: 13px;
+  }
+  .shelly-brand-name {
+    font-size: 24px;
+  }
+  .shelly-nav-link {
+    padding: 8px 13px;
+    font-size: 13px;
+  }
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .manage-edit,
+  .manage-delete,
+  .collection-edit,
+  .collection-delete {
+    min-height: 38px;
+    padding: 0 12px;
+  }
+}
+
 @media (max-width: 420px) {
   .planner-sidebar {
     grid-template-columns: 1fr;
@@ -1488,6 +1530,9 @@
   }
   .banner-title {
     font-size: 23px;
+  }
+  .shelly-brand-name {
+    font-size: 21px;
   }
 }
 

@@ -49,7 +49,7 @@ import { FlashcardsPage } from './pages/FlashcardsPage';
 import { QuizPage } from './pages/QuizPage';
 
 const DEFAULT_LIMITS: UploadLimits = {
-  maxFileMb: 128,
+  maxFileMb: 200,
   maxFiles: 10,
   maxCombinedMb: 200,
   supportedFormats: ['PDF', 'DOCX', 'PPTX', 'TXT', 'JPG', 'JPEG', 'PNG', 'WEBP'],
@@ -136,8 +136,13 @@ export default function App() {
       await signInWithGoogle();
       return true;
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Sign-in was cancelled.';
-      if (!/popup-closed-by-user/i.test(msg)) {
+      const code = (err as { code?: string })?.code ?? '';
+      const msg = err instanceof Error ? err.message : '';
+      if (
+        code !== 'auth/popup-closed-by-user' &&
+        code !== 'auth/cancelled-popup-request' &&
+        !/popup-closed-by-user|cancelled-popup-request/i.test(msg)
+      ) {
         throw err;
       }
       return false;

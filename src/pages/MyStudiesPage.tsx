@@ -200,12 +200,6 @@ export function MyStudiesPage({ store, onNavigate, onDeleteSet, onImportBackup }
                 <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[#f7eaef]">
                   <div className="flex items-center gap-3 text-xs font-bold text-[#8c7380] tabular-nums">
                     <span>Mastery {mastery.flashcardPercent}%</span>
-                    {mastery.avgQuizPercent !== null && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span>Quiz avg {mastery.avgQuizPercent}%</span>
-                      </>
-                    )}
                   </div>
                 </div>
               </article>

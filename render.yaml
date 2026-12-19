@@ -12,7 +12,7 @@ services:
       - key: GEMINI_API_KEY
         sync: false
       - key: SHELLY_MAX_FILE_MB
-        value: "128"
+        value: "200"
       - key: SHELLY_MAX_FILES
         value: "10"
       - key: SHELLY_MAX_COMBINED_MB
